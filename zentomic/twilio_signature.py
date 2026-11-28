@@ -23,13 +23,15 @@ def _auth_token_bytes(auth_token: str) -> bytes:
             or not auth_token
             or len(auth_token) > MAX_AUTH_TOKEN_BYTES):
         raise ValueError("auth_token must be a nonempty UTF-8 string of at most 256 bytes")
-    # Secret-manager copy/paste errors can introduce invisible characters that
-    # are impossible to diagnose safely without disclosing the token. Reject
-    # controls, formatting marks, line separators, surrogates, and permanently
-    # reserved noncharacters while preserving visible Unicode token bytes.
+    # Secret-manager copy/paste errors can introduce whitespace or invisible
+    # characters that are impossible to diagnose safely without disclosing the
+    # token. Reject separators, controls, formatting marks, line separators,
+    # surrogates, and permanently reserved noncharacters while preserving
+    # visible Unicode token bytes.
     for character in auth_token:
         codepoint = ord(character)
-        if (unicodedata.category(character) in {"Cc", "Cf", "Cs", "Zl", "Zp"}
+        if (character.isspace()
+                or unicodedata.category(character) in {"Cc", "Cf", "Cs", "Zl", "Zp"}
                 or 0xFDD0 <= codepoint <= 0xFDEF
                 or (codepoint & 0xFFFF) in {0xFFFE, 0xFFFF}):
             raise ValueError(

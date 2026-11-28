@@ -136,11 +136,11 @@ class TwilioSignatureTests(unittest.TestCase):
             self.assertTrue(validator(URL, FIELDS, _signature(URL, FIELDS)))
         encode_token.assert_called_once_with(TOKEN)
 
-    def test_invisible_and_reserved_auth_token_characters_are_rejected(self):
+    def test_whitespace_invisible_and_reserved_auth_token_characters_are_rejected(self):
         for character in (
-            "\x00", "\n", "\u200b", "\u2028", "\u2029", "\u202e", "\ufeff",
-            "\ufdd0", "\ufdef", "\ufffe", "\uffff", "\U0001fffe",
-            "\U0010ffff",
+            " ", "\x00", "\n", "\u00a0", "\u200b", "\u2028", "\u2029",
+            "\u202e", "\u3000", "\ufeff", "\ufdd0", "\ufdef", "\ufffe",
+            "\uffff", "\U0001fffe", "\U0010ffff",
         ):
             token = f"synthetic-private-marker{character}"
             for operation in (

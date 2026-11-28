@@ -2353,6 +2353,11 @@ one-off checks. Both implementations are dependency-free and offline. An adapter
 may instead inject a bound `twilio.request_validator.RequestValidator(...).validate`
 method if it already uses Twilio's SDK.
 
+Configured tokens must be nonempty UTF-8 strings of at most 256 bytes. Whitespace,
+invisible controls and formatting marks, surrogates, and reserved Unicode
+noncharacters fail during setup with a value-independent error. This catches
+common secret-manager copy/paste damage without logging or returning secret text.
+
 The gate passes the exact configured HTTPS public URL, every decoded form field,
 and the `X-Twilio-Signature` value to the validator. Preserve the public path and
 original query string; never derive the URL or expected account from untrusted
