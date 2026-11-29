@@ -237,7 +237,9 @@ def _confidence_meets_minimum(
         return True
     if confidence is None:
         return not require_confidence
-    if (not isinstance(confidence, str)
+    # Form decoding yields an exact built-in string. Reject subclasses before
+    # their length or conversion hooks can run inside this admission boundary.
+    if (type(confidence) is not str
             or len(confidence) > MAX_CONFIDENCE_CHARACTERS
             or _CONFIDENCE.fullmatch(confidence) is None):
         return False
@@ -264,7 +266,9 @@ def _resolve_validated_speech(
     require_transcript_printable: bool = False,
 ) -> SpeechDecision:
     """Admit speech after the caller validated and snapshotted its budget."""
-    if (attempts < max_attempts and isinstance(speech, str)
+    # Authenticated form fields are inert built-in strings. Reject subclasses
+    # before invoking length, trimming, character, split, or encoding hooks.
+    if (attempts < max_attempts and type(speech) is str
             and len(speech) <= max_transcript_characters):
         stripped_speech = speech.strip()
         admissible = (

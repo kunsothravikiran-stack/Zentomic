@@ -1533,6 +1533,8 @@ Surrogate code points in Python strings are rejected without replacement or
 normalization, so admitted text can be encoded for a classifier dependency.
 The form decoder already rejects malformed UTF-8; this also protects direct
 uses of the speech policy outside that transport decoder.
+Speech and confidence values must be exact built-in strings. Programmatic
+string subclasses are treated as malformed before their hooks can run.
 An optional trusted `minimum_confidence_percent` integer from 0 through 100 can
 gate an explicitly supplied provider `Confidence` score. A present score must
 be a bounded decimal from 0 through 1; a lower or malformed score follows the

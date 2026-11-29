@@ -55,6 +55,30 @@ class SpeechDecisionTests(unittest.TestCase):
                 self.assertEqual(self.decide(speech, attempts=2),
                                  SpeechDecision("fallback", None, "reception", 3))
 
+    def test_active_callback_strings_are_rejected_without_running_overrides(self):
+        class ActiveSpeech(str):
+            def __len__(self):
+                raise AssertionError("active transcript length must not run")
+
+            def strip(self, *args, **kwargs):
+                raise AssertionError("active transcript trimming must not run")
+
+        class ActiveConfidence(str):
+            def __len__(self):
+                raise AssertionError("active confidence length must not run")
+
+        self.assertEqual(
+            self.decide(ActiveSpeech("private-transcript")),
+            SpeechDecision("retry", None, None, 1),
+        )
+        self.assertEqual(
+            self.decide(
+                "sales", confidence=ActiveConfidence("0.9"),
+                minimum_confidence_percent=80,
+            ),
+            SpeechDecision("retry", None, None, 1),
+        )
+
     def test_character_limit_includes_surrounding_whitespace(self):
         for speech in ("x" * MAX_TRANSCRIPT_CHARS, "😀" * MAX_TRANSCRIPT_CHARS):
             with self.subTest(first_character=speech[0]):
