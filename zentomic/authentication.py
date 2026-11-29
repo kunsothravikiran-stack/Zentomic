@@ -28,11 +28,15 @@ def _signature_header(event: Mapping[str, Any]) -> str:
         headers = event.get(key)
         if headers is None:
             continue
-        if not isinstance(headers, Mapping):
-            raise ValueError("headers must be a mapping")
-        # Transport validation precedes this gate, but an arbitrary event
-        # mapping can return a different header collection on the next read.
-        # Reapply the same bounds before scanning for the signature.
+        # Transport validation accepts only inert built-in dictionaries. The
+        # event is mutable, so enforce the same boundary again before calling
+        # ``items``: another thread or adapter hook must not swap in a Mapping
+        # whose iteration executes application code after body parsing.
+        if type(headers) is not dict:
+            raise ValueError("headers must be a plain dictionary")
+        # Transport validation precedes this gate, but the mutable event can
+        # hold a different header collection on the next read. Reapply the
+        # same bounds before scanning for the signature.
         try:
             entries = tuple(islice(headers.items(), MAX_HEADER_FIELDS + 1))
         except Exception:

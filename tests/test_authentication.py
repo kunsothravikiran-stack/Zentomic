@@ -86,6 +86,36 @@ class AuthenticationTests(unittest.TestCase):
             validator.assert_not_called()
             self.assertNotIn("synthetic-private-marker", str(caught.exception))
 
+    def test_signature_rescan_rejects_mutated_active_header_mapping(self):
+        class ActiveHeaders(dict):
+            touched = False
+
+            def items(self):
+                self.touched = True
+                raise AssertionError("active header iteration must not run")
+
+        for key in ("headers", "multiValueHeaders"):
+            candidate = event()
+            active = ActiveHeaders(candidate["headers"])
+            validator = Mock(return_value=True)
+
+            def mutate_headers(_event, field=key, replacement=active):
+                candidate[field] = replacement
+                return {"Digits": "1"}
+
+            with self.subTest(key=key), patch(
+                "zentomic.authentication.parse_form_event",
+                side_effect=mutate_headers,
+            ), self.assertRaisesRegex(
+                ValueError,
+                "^headers must be a plain dictionary$",
+            ):
+                validate_form_event(
+                    candidate, public_url=URL, validator=validator,
+                )
+            validator.assert_not_called()
+            self.assertFalse(active.touched)
+
     def test_invalid_or_missing_signature_never_reaches_validator(self):
         for value in (None, [], True, "", "synthetic", "é" * 28, SIGNATURE + " ",
                       SIGNATURE + "," + SIGNATURE, "A" * 10000):
