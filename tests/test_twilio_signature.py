@@ -98,6 +98,22 @@ class TwilioSignatureTests(unittest.TestCase):
         ):
             self.assertFalse(self.validate(fields=fields, signature=signature))
 
+    def test_rejects_field_names_outside_transport_contract(self):
+        names = (
+            "", "First Name", "First\nName", "First\u200bName", "First\ufdd0Name",
+            "A" * 257, "é" * 129,
+        )
+        for name in names:
+            fields = {name: "value"}
+            signature = _signature(URL, fields)
+            with self.subTest(name=ascii(name)), patch(
+                "builtins.sorted",
+                side_effect=AssertionError("invalid fields must not be sorted"),
+            ):
+                self.assertFalse(
+                    self.validate(fields=fields, signature=signature)
+                )
+
     def test_rejects_public_url_over_utf8_byte_limit(self):
         url = "https://example.com/" + "é" * (MAX_PUBLIC_URL_BYTES // 2)
         self.assertLessEqual(len(url), MAX_PUBLIC_URL_BYTES)

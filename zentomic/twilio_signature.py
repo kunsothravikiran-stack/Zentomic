@@ -9,7 +9,11 @@ from collections.abc import Callable, Sequence
 from itertools import islice
 
 from zentomic.authentication import MAX_PUBLIC_URL_BYTES, MAX_SIGNATURE_CHARACTERS
-from zentomic.webhook import MAX_BODY_BYTES, MAX_FORM_FIELDS
+from zentomic.webhook import (
+    MAX_BODY_BYTES,
+    MAX_FORM_FIELDS,
+    _valid_form_field_name,
+)
 
 
 MAX_AUTH_TOKEN_BYTES = 256
@@ -89,7 +93,7 @@ def _validate_twilio_signature(
         if type(entry) is not tuple or len(entry) != 2:
             return False
         name, value = entry
-        if type(name) is not str or type(value) is not str:
+        if not _valid_form_field_name(name) or type(value) is not str:
             return False
 
     try:

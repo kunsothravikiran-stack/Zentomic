@@ -14,6 +14,24 @@ _MAX_BASE64_CHARS = 4 * ((MAX_BODY_BYTES + 2) // 3)
 _INVALID_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 
 
+def _valid_form_field_name(name: object) -> bool:
+    """Return whether a decoded form field name is inert and bounded."""
+    if type(name) is not str or not name or len(name) > MAX_FORM_FIELD_NAME_BYTES:
+        return False
+    if any(
+        char.isspace()
+        or unicodedata.category(char) in {"Cc", "Cf", "Cs"}
+        or 0xFDD0 <= ord(char) <= 0xFDEF
+        or (ord(char) & 0xFFFF) in {0xFFFE, 0xFFFF}
+        for char in name
+    ):
+        return False
+    try:
+        return len(name.encode("utf-8")) <= MAX_FORM_FIELD_NAME_BYTES
+    except UnicodeEncodeError:
+        return False
+
+
 def parse_form_body(body: str, *, is_base64_encoded: bool = False) -> dict[str, str]:
     """Decode a UTF-8 form body, rejecting ambiguous or oversized input.
 
@@ -66,15 +84,7 @@ def parse_form_body(body: str, *, is_base64_encoded: bool = False) -> dict[str, 
         # Bound and sanitize names before dictionary membership hashes them.
         # Values remain opaque and may legitimately contain whitespace or
         # controls such as newlines in transcription provider payloads.
-        if (not name or len(name) > MAX_FORM_FIELD_NAME_BYTES
-                or any(
-                    char.isspace()
-                    or unicodedata.category(char) in {"Cc", "Cf", "Cs"}
-                    or 0xFDD0 <= ord(char) <= 0xFDEF
-                    or (ord(char) & 0xFFFF) in {0xFFFE, 0xFFFF}
-                    for char in name
-                )
-                or len(name.encode("utf-8")) > MAX_FORM_FIELD_NAME_BYTES):
+        if not _valid_form_field_name(name):
             raise ValueError(
                 "form field names must be nonempty, bounded, and contain no whitespace or controls"
             )
