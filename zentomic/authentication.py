@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from zentomic.webhook_event import (
     MAX_HEADER_FIELDS,
-    MAX_HEADER_NAME_CHARACTERS,
+    _valid_header_name,
     parse_form_event,
 )
 
@@ -50,8 +50,10 @@ def _signature_header(event: Mapping[str, Any]) -> str:
             name, value = entry
             if type(name) is not str:
                 raise ValueError("signature header name must be a plain string")
-            if len(name) > MAX_HEADER_NAME_CHARACTERS:
-                raise ValueError("header name exceeds size limit")
+            if not _valid_header_name(name):
+                raise ValueError(
+                    "signature header name must be a bounded HTTP token"
+                )
             if name.lower() == "x-twilio-signature":
                 matches.append(value)
         if len(matches) > 1:

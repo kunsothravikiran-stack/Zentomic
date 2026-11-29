@@ -62,6 +62,30 @@ class AuthenticationTests(unittest.TestCase):
         candidate["headers"]["x-TwIlIo-SiGnAtUrE"] = candidate["headers"].pop("X-Twilio-Signature")
         validate_form_event(candidate, public_url=URL, validator=Mock(return_value=True))
 
+    def test_signature_rescan_rejects_mutated_invalid_header_names(self):
+        invalid_names = ("", " X-Test", "X Test", "X\tTest", "X:Test",
+                         "Tést", "X\x00Test", "X\x7fTest")
+        for name in invalid_names:
+            candidate = event()
+            validator = Mock(return_value=True)
+
+            def mutate_headers(_event, invalid_name=name):
+                candidate["headers"][invalid_name] = "synthetic-private-marker"
+                return {"Digits": "1"}
+
+            with self.subTest(name=ascii(name)), patch(
+                "zentomic.authentication.parse_form_event",
+                side_effect=mutate_headers,
+            ), self.assertRaisesRegex(
+                ValueError,
+                "^signature header name must be a bounded HTTP token$",
+            ) as caught:
+                validate_form_event(
+                    candidate, public_url=URL, validator=validator,
+                )
+            validator.assert_not_called()
+            self.assertNotIn("synthetic-private-marker", str(caught.exception))
+
     def test_invalid_or_missing_signature_never_reaches_validator(self):
         for value in (None, [], True, "", "synthetic", "é" * 28, SIGNATURE + " ",
                       SIGNATURE + "," + SIGNATURE, "A" * 10000):

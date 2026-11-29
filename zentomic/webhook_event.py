@@ -23,6 +23,13 @@ MAX_METHOD_CHARACTERS = 32
 MAX_PROXY_VERSION_CHARACTERS = 16
 
 
+def _valid_header_name(value: object) -> bool:
+    """Return whether value is an inert, bounded HTTP field name."""
+    return (type(value) is str
+            and len(value) <= MAX_HEADER_NAME_CHARACTERS
+            and _HEADER_NAME.fullmatch(value) is not None)
+
+
 def _content_type(headers: Any, *, multiple: bool = False) -> str | None:
     if headers is None:
         return None
@@ -44,8 +51,7 @@ def _content_type(headers: Any, *, multiple: bool = False) -> str | None:
         # controls, separators, and Unicode before case folding or comparing
         # names so malformed direct Lambda events cannot introduce ambiguous
         # structural keys at this unauthenticated boundary.
-        if (len(name) > MAX_HEADER_NAME_CHARACTERS
-                or not _HEADER_NAME.fullmatch(name)):
+        if not _valid_header_name(name):
             raise ValueError("header name must be a bounded HTTP token")
         if name.lower() == "content-type":
             values.append(value)

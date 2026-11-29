@@ -2324,8 +2324,9 @@ Content-Type values are limited to 128 characters before trimming or media-type
 matching, bounding work on untrusted headers without changing accepted syntax.
 Each header map is snapshotted up to one entry beyond its 128-field limit, so a
 changing mapping or misleading collection subtype cannot bypass the bound.
-String header names are limited to 128 characters before case-insensitive
-matching. Non-string names are ignored as they were previously. Duplicate or
+Header names must be plain strings using the bounded ASCII HTTP-token grammar
+before case-insensitive matching. The signature gate reapplies this same name
+validation when it rescans the event after body parsing. Duplicate or
 conflicting content types are rejected,
 including v2 comma-joined duplicates; an exact single-value v1 mirror in
 `headers` and `multiValueHeaders` is accepted. These formats follow the
