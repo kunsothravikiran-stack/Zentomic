@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from collections.abc import Mapping
+from itertools import islice
 from typing import Any
 
 from zentomic.webhook import parse_form_body
@@ -38,10 +39,20 @@ def _content_type(headers: Any, *, multiple: bool = False) -> str | None:
     # this unauthenticated boundary.
     if type(headers) is not dict:
         raise ValueError("headers must be a plain dictionary")
-    if len(headers) > MAX_HEADER_FIELDS:
+    # Snapshot only the bounded prefix. A plain dictionary can still be
+    # mutated by another thread between a separate length check and iteration;
+    # that race must neither bypass the work limit nor leak RuntimeError.
+    try:
+        entries = tuple(islice(headers.items(), MAX_HEADER_FIELDS + 1))
+    except Exception:
+        raise ValueError("header collection could not be read") from None
+    if len(entries) > MAX_HEADER_FIELDS:
         raise ValueError("header collection exceeds size limit")
     values = []
-    for name, value in headers.items():
+    for entry in entries:
+        if type(entry) is not tuple or len(entry) != 2:
+            raise ValueError("header collection contains an invalid entry")
+        name, value = entry
         # Only inert built-in primitives may cross this unauthenticated
         # boundary. Subclasses can override length, case folding, trimming,
         # indexing, or other operations performed below.

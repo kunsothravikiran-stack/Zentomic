@@ -5,6 +5,7 @@ import copy
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from itertools import islice as real_islice
 from unittest.mock import patch
 
 from zentomic.webhook_event import (
@@ -103,6 +104,36 @@ class FormEventTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "^header collection exceeds size limit$"):
                 parse_form_event(candidate)
         decoder.assert_not_called()
+
+    def test_header_collection_growth_cannot_bypass_snapshot_limit(self):
+        candidate = event()
+
+        def grow_before_iteration(entries, limit):
+            candidate["headers"].update({
+                f"X-Synthetic-{index}": "value"
+                for index in range(MAX_HEADER_FIELDS)
+            })
+            return real_islice(entries, limit)
+
+        with patch("zentomic.webhook_event.islice", grow_before_iteration), \
+                patch("zentomic.webhook_event.parse_form_body") as decoder:
+            with self.assertRaisesRegex(
+                ValueError, "^header collection exceeds size limit$",
+            ):
+                parse_form_event(candidate)
+        decoder.assert_not_called()
+
+    def test_header_snapshot_failure_is_normalized(self):
+        with patch(
+            "zentomic.webhook_event.islice",
+            side_effect=RuntimeError("synthetic-private-marker"),
+        ), patch("zentomic.webhook_event.parse_form_body") as decoder:
+            with self.assertRaisesRegex(
+                ValueError, "^header collection could not be read$",
+            ) as caught:
+                parse_form_event(event())
+        decoder.assert_not_called()
+        self.assertNotIn("synthetic-private-marker", str(caught.exception))
 
     def test_active_header_mapping_is_rejected_before_hooks_run(self):
         class ActiveHeaders(dict):
