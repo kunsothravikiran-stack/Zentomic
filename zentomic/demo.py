@@ -311,7 +311,10 @@ def simulate_confirmation(intent: str, digits: Iterable[str]) -> list[dict]:
     opaque target or hangup, consuming at most three confirmation inputs.
     This demo's label is not authenticated session state or model output.
     """
-    if not isinstance(intent, str) or intent not in ("sales", "support"):
+    # CLI parsing and classifier admission produce inert built-in strings.
+    # Reject subclasses before membership or formatting so programmatic demo
+    # callers cannot run comparison or formatting hooks inside the simulator.
+    if type(intent) is not str or intent not in ("sales", "support"):
         raise ValueError("intent must be sales or support")
     prompt = f"Did you mean {intent}? Press 1 for yes, 2 for reception, or 9 to end."
     return _simulate_collection(

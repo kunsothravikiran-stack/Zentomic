@@ -147,6 +147,23 @@ class ConfirmationDemoTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "^intent must be sales or support$"):
                     simulate_confirmation(label, inputs())
 
+    def test_active_label_is_rejected_without_running_overrides_or_consuming_input(self):
+        class ActiveLabel(str):
+            def __eq__(self, other):
+                raise AssertionError("active label comparison must not run")
+
+            def __format__(self, format_spec):
+                raise AssertionError("active label formatting must not run")
+
+        def inputs():
+            raise AssertionError("consumed input with an active label")
+            yield
+
+        with offline_guard(), self.assertRaisesRegex(
+            ValueError, "^intent must be sales or support$",
+        ):
+            simulate_confirmation(ActiveLabel("sales"), inputs())
+
     def test_invalid_digits_are_not_reflected(self):
         with offline_guard():
             expected = simulate_confirmation("sales", ["8", "1"])
