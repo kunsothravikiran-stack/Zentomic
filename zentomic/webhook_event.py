@@ -85,9 +85,16 @@ def _content_type(headers: Any, *, multiple: bool = False) -> str | None:
 
 def _require_plain_string_keys(candidate: dict[Any, Any], label: str) -> None:
     """Reject event containers that exceed the bounded proxy shape."""
-    if len(candidate) > MAX_EVENT_FIELDS:
+    # A plain dictionary can still be mutated by another thread. Snapshot only
+    # the bounded prefix so growth between a separate length check and key
+    # iteration cannot bypass the field limit or leak ``RuntimeError``.
+    try:
+        keys = tuple(islice(candidate, MAX_EVENT_FIELDS + 1))
+    except Exception:
+        raise ValueError(f"{label} could not be read") from None
+    if len(keys) > MAX_EVENT_FIELDS:
         raise ValueError(f"{label} exceeds field limit")
-    for key in candidate:
+    for key in keys:
         if type(key) is not str:
             raise ValueError(f"{label} keys must be plain strings")
         if not key:

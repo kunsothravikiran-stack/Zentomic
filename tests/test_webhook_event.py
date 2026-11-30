@@ -107,12 +107,16 @@ class FormEventTests(unittest.TestCase):
 
     def test_header_collection_growth_cannot_bypass_snapshot_limit(self):
         candidate = event()
+        snapshots = 0
 
         def grow_before_iteration(entries, limit):
-            candidate["headers"].update({
-                f"X-Synthetic-{index}": "value"
-                for index in range(MAX_HEADER_FIELDS)
-            })
+            nonlocal snapshots
+            snapshots += 1
+            if snapshots == 2:
+                candidate["headers"].update({
+                    f"X-Synthetic-{index}": "value"
+                    for index in range(MAX_HEADER_FIELDS)
+                })
             return real_islice(entries, limit)
 
         with patch("zentomic.webhook_event.islice", grow_before_iteration), \
@@ -124,12 +128,52 @@ class FormEventTests(unittest.TestCase):
         decoder.assert_not_called()
 
     def test_header_snapshot_failure_is_normalized(self):
+        snapshots = 0
+
+        def fail_header_snapshot(entries, limit):
+            nonlocal snapshots
+            snapshots += 1
+            if snapshots == 2:
+                raise RuntimeError("synthetic-private-marker")
+            return real_islice(entries, limit)
+
+        with patch(
+            "zentomic.webhook_event.islice",
+            side_effect=fail_header_snapshot,
+        ), patch("zentomic.webhook_event.parse_form_body") as decoder:
+            with self.assertRaisesRegex(
+                ValueError, "^header collection could not be read$",
+            ) as caught:
+                parse_form_event(event())
+        decoder.assert_not_called()
+        self.assertNotIn("synthetic-private-marker", str(caught.exception))
+
+    def test_event_container_growth_cannot_bypass_snapshot_limit(self):
+        candidate = event("2.0")
+
+        def grow_event_before_iteration(values, limit):
+            if values is candidate:
+                candidate.update({
+                    f"X-Synthetic-{index}": None
+                    for index in range(MAX_EVENT_FIELDS)
+                })
+            return real_islice(values, limit)
+
+        with patch("zentomic.webhook_event.islice", grow_event_before_iteration), \
+                patch("zentomic.webhook_event.parse_form_body") as decoder:
+            with self.assertRaisesRegex(
+                ValueError, "^event exceeds field limit$",
+            ):
+                parse_form_event(candidate)
+        decoder.assert_not_called()
+
+    def test_event_snapshot_failure_is_normalized(self):
         with patch(
             "zentomic.webhook_event.islice",
             side_effect=RuntimeError("synthetic-private-marker"),
         ), patch("zentomic.webhook_event.parse_form_body") as decoder:
             with self.assertRaisesRegex(
-                ValueError, "^header collection could not be read$",
+                ValueError, "^event could not be read$",
             ) as caught:
                 parse_form_event(event())
         decoder.assert_not_called()
