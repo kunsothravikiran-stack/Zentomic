@@ -72,9 +72,19 @@ def _content_type(headers: Any, *, multiple: bool = False) -> str | None:
         raise ValueError("content type must be unambiguous")
     value = values[0]
     if multiple:
-        if type(value) is not list or len(value) != 1:
+        if type(value) is not list:
             raise ValueError("content type must have exactly one value")
-        value = value[0]
+        # API Gateway JSON decoding yields a plain list, but another thread can
+        # still resize it between a separate length check and indexing. Take a
+        # bounded snapshot so a concurrent change cannot leak IndexError or
+        # let a duplicate value bypass the ambiguity check.
+        try:
+            multiple_values = tuple(islice(value, 2))
+        except Exception:
+            raise ValueError("content type values could not be read") from None
+        if len(multiple_values) != 1:
+            raise ValueError("content type must have exactly one value")
+        value = multiple_values[0]
     # Bound work before trimming or matching an untrusted header value. Every
     # accepted media type is ASCII, so a character limit also bounds its bytes.
     if (type(value) is not str or len(value) > MAX_CONTENT_TYPE_CHARACTERS

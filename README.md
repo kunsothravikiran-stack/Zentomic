@@ -2328,7 +2328,10 @@ Each header map is snapshotted up to one entry beyond its 128-field limit, so a
 changing mapping or misleading collection subtype cannot bypass the bound.
 Header names must be plain strings using the bounded ASCII HTTP-token grammar
 before case-insensitive matching. The signature gate reapplies this same name
-validation when it rescans the event after body parsing. Duplicate or
+validation when it rescans the event after body parsing. A v1 multi-value
+Content-Type list is also snapshotted up to two entries before enforcing its
+single-value contract, so concurrent resizing cannot bypass ambiguity checks
+or escape as an indexing error. Duplicate or
 conflicting content types are rejected,
 including v2 comma-joined duplicates; an exact single-value v1 mirror in
 `headers` and `multiValueHeaders` is accepted. These formats follow the

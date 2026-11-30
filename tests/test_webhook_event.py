@@ -148,6 +148,48 @@ class FormEventTests(unittest.TestCase):
         decoder.assert_not_called()
         self.assertNotIn("synthetic-private-marker", str(caught.exception))
 
+    def test_multivalue_content_type_growth_cannot_bypass_single_value_check(self):
+        candidate = event()
+        values = [FORM]
+
+        def grow_before_value_snapshot(items, limit):
+            if items is values:
+                values.append(FORM)
+            return real_islice(items, limit)
+
+        with patch("zentomic.webhook_event.islice", grow_before_value_snapshot), \
+                patch("zentomic.webhook_event.parse_form_body") as decoder:
+            with self.assertRaisesRegex(
+                ValueError, "^content type must have exactly one value$",
+            ):
+                parse_form_event({
+                    **candidate,
+                    "headers": None,
+                    "multiValueHeaders": {"Content-Type": values},
+                })
+        decoder.assert_not_called()
+
+    def test_multivalue_content_type_snapshot_failure_is_normalized(self):
+        values = [FORM]
+
+        def fail_value_snapshot(items, limit):
+            if items is values:
+                raise RuntimeError("synthetic-private-marker")
+            return real_islice(items, limit)
+
+        with patch("zentomic.webhook_event.islice", fail_value_snapshot), \
+                patch("zentomic.webhook_event.parse_form_body") as decoder:
+            with self.assertRaisesRegex(
+                ValueError, "^content type values could not be read$",
+            ) as caught:
+                parse_form_event({
+                    **event(),
+                    "headers": None,
+                    "multiValueHeaders": {"Content-Type": values},
+                })
+        decoder.assert_not_called()
+        self.assertNotIn("synthetic-private-marker", str(caught.exception))
+
     def test_event_container_growth_cannot_bypass_snapshot_limit(self):
         candidate = event("2.0")
 
