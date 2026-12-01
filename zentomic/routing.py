@@ -41,6 +41,26 @@ def _snapshot_dtmf_routes(routes: Mapping[str, str]) -> dict[str, str]:
     """Copy at most one keypad menu without unbounded iteration."""
     if not isinstance(routes, Mapping):
         raise ValueError("routes must be a mapping")
+    # JSON configuration decoding produces a plain dictionary. Snapshot its
+    # key/value pairs together so a concurrent value replacement cannot make
+    # the returned menu combine keys from one state with values from another.
+    # Keep the generic Mapping path below for read-only and programmatic
+    # adapters whose iteration contract exposes keys rather than items.
+    if type(routes) is dict:
+        try:
+            entries = tuple(islice(routes.items(), MAX_DTMF_ROUTES + 1))
+        except Exception:
+            raise ValueError("routes could not be read") from None
+        if len(entries) > MAX_DTMF_ROUTES:
+            raise ValueError("routes must contain at most 12 entries")
+        if any(
+            type(entry) is not tuple or len(entry) != 2
+            or type(entry[0]) is not str or len(entry[0]) != 1
+            or entry[0] not in DTMF_SYMBOLS
+            for entry in entries
+        ):
+            raise ValueError("route keys must be single DTMF symbols")
+        return dict(entries)
     # There are only twelve valid DTMF symbol keys. Read one extra key before
     # copying values so an invalid, unexpectedly large mapping is rejected
     # without allocating or iterating over all of it.

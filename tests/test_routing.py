@@ -5,6 +5,7 @@ import copy
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from itertools import islice as real_islice
 from types import MappingProxyType
 from unittest.mock import patch
 
@@ -51,6 +52,29 @@ class RoutingTests(unittest.TestCase):
     def test_rejects_more_than_twelve_routes_before_copying_values(self):
         with self.assertRaisesRegex(ValueError, "^routes must contain at most 12 entries$"):
             self.resolve("1", OversizedMenu())
+
+    def test_plain_dictionary_snapshot_keeps_key_value_pairs_together(self):
+        routes = {"1": "sales"}
+
+        def mutate_after_iteration(items, limit):
+            snapshot = real_islice(items, limit)
+
+            class MutatingIterator:
+                def __iter__(self):
+                    return self
+
+                def __next__(self):
+                    try:
+                        return next(snapshot)
+                    except StopIteration:
+                        routes["1"] = "support"
+                        raise
+
+            return MutatingIterator()
+
+        with patch("zentomic.routing.islice", mutate_after_iteration):
+            self.assertEqual(self.resolve("1", routes), "sales")
+        self.assertEqual(routes, {"1": "support"})
 
     def test_unmapped_digit_and_empty_menu_use_fallback(self):
         self.assertEqual(self.resolve("9"), "reception")
