@@ -192,14 +192,17 @@ class FormEventTests(unittest.TestCase):
 
     def test_event_container_growth_cannot_bypass_snapshot_limit(self):
         candidate = event("2.0")
+        snapshots = 0
 
-        def grow_event_before_iteration(values, limit):
-            if values is candidate:
+        def grow_event_before_iteration(entries, limit):
+            nonlocal snapshots
+            snapshots += 1
+            if snapshots == 1:
                 candidate.update({
                     f"X-Synthetic-{index}": None
                     for index in range(MAX_EVENT_FIELDS)
                 })
-            return real_islice(values, limit)
+            return real_islice(entries, limit)
 
         with patch("zentomic.webhook_event.islice", grow_event_before_iteration), \
                 patch("zentomic.webhook_event.parse_form_body") as decoder:
@@ -220,6 +223,27 @@ class FormEventTests(unittest.TestCase):
                 parse_form_event(event())
         decoder.assert_not_called()
         self.assertNotIn("synthetic-private-marker", str(caught.exception))
+
+    def test_event_value_mutation_cannot_mix_proxy_states(self):
+        for version in ("1.0", "2.0"):
+            candidate = event(version)
+            snapshots = 0
+
+            def mutate_after_capture(items, limit):
+                nonlocal snapshots
+                snapshots += 1
+                captured = tuple(real_islice(items, limit))
+                if snapshots == 1:
+                    candidate["body"] = "Digits=9"
+                return iter(captured)
+
+            with self.subTest(version=version), patch(
+                "zentomic.webhook_event.islice",
+                side_effect=mutate_after_capture,
+            ):
+                self.assertEqual(parse_form_event(candidate), {"Digits": "1"})
+
+            self.assertEqual(candidate["body"], "Digits=9")
 
     def test_active_header_mapping_is_rejected_before_hooks_run(self):
         class ActiveHeaders(dict):

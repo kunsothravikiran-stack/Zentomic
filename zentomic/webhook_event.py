@@ -93,18 +93,25 @@ def _content_type(headers: Any, *, multiple: bool = False) -> str | None:
     return value
 
 
-def _require_plain_string_keys(candidate: dict[Any, Any], label: str) -> None:
-    """Reject event containers that exceed the bounded proxy shape."""
+def _snapshot_plain_dictionary(
+    candidate: dict[Any, Any], label: str,
+) -> dict[str, Any]:
+    """Return a bounded, inert snapshot of a proxy event container."""
     # A plain dictionary can still be mutated by another thread. Snapshot only
-    # the bounded prefix so growth between a separate length check and key
-    # iteration cannot bypass the field limit or leak ``RuntimeError``.
+    # the bounded prefix so growth between a separate length check and item
+    # iteration cannot bypass the field limit or leak ``RuntimeError``. Keeping
+    # the values in the same snapshot also prevents later lookups from mixing
+    # fields from different concurrent states of the container.
     try:
-        keys = tuple(islice(candidate, MAX_EVENT_FIELDS + 1))
+        entries = tuple(islice(candidate.items(), MAX_EVENT_FIELDS + 1))
     except Exception:
         raise ValueError(f"{label} could not be read") from None
-    if len(keys) > MAX_EVENT_FIELDS:
+    if len(entries) > MAX_EVENT_FIELDS:
         raise ValueError(f"{label} exceeds field limit")
-    for key in keys:
+    for entry in entries:
+        if type(entry) is not tuple or len(entry) != 2:
+            raise ValueError(f"{label} contains an invalid entry")
+        key, _ = entry
         if type(key) is not str:
             raise ValueError(f"{label} keys must be plain strings")
         if not key:
@@ -135,6 +142,7 @@ def _require_plain_string_keys(candidate: dict[Any, Any], label: str) -> None:
                 raise ValueError(f"{label} key exceeds UTF-8 byte limit")
         except UnicodeEncodeError as error:
             raise ValueError(f"{label} key is not valid UTF-8") from error
+    return dict(entries)
 
 
 def parse_form_event(event: Mapping[str, Any]) -> dict[str, str]:
@@ -149,31 +157,35 @@ def parse_form_event(event: Mapping[str, Any]) -> dict[str, str]:
     # overridden ``get`` or comparison methods inside this trust boundary.
     if type(event) is not dict:
         raise ValueError("event must be a plain dictionary")
-    _require_plain_string_keys(event, "event")
-    version = event.get("version", "1.0")
+    event_snapshot = _snapshot_plain_dictionary(event, "event")
+    version = event_snapshot.get("version", "1.0")
     if (type(version) is not str
             or len(version) > MAX_PROXY_VERSION_CHARACTERS):
         raise ValueError("unsupported proxy event version")
     if version == "1.0":
-        method = event.get("httpMethod")
+        method = event_snapshot.get("httpMethod")
     elif version == "2.0":
-        context = event.get("requestContext")
+        context = event_snapshot.get("requestContext")
         if type(context) is not dict:
             raise ValueError("v2 request context must be a plain dictionary")
-        _require_plain_string_keys(context, "v2 request context")
-        http = context.get("http")
+        context_snapshot = _snapshot_plain_dictionary(
+            context, "v2 request context",
+        )
+        http = context_snapshot.get("http")
         if type(http) is not dict:
             raise ValueError("v2 HTTP context must be a plain dictionary")
-        _require_plain_string_keys(http, "v2 HTTP context")
-        method = http.get("method")
+        http_snapshot = _snapshot_plain_dictionary(http, "v2 HTTP context")
+        method = http_snapshot.get("method")
     else:
         raise ValueError("unsupported proxy event version")
     if (type(method) is not str or len(method) > MAX_METHOD_CHARACTERS
             or method != "POST"):
         raise ValueError("form webhook requires POST")
 
-    single = _content_type(event.get("headers"))
-    multiple = _content_type(event.get("multiValueHeaders"), multiple=True)
+    single = _content_type(event_snapshot.get("headers"))
+    multiple = _content_type(
+        event_snapshot.get("multiValueHeaders"), multiple=True,
+    )
     # REST v1 mirrors a header in both maps. Accept that exact mirror, not
     # conflicting values or duplicate Content-Type fields. V2 joins duplicates
     # with commas, which the media-type allowlist rejects.
@@ -185,5 +197,6 @@ def parse_form_event(event: Mapping[str, Any]) -> dict[str, str]:
         raise ValueError("v2 content type must use headers")
 
     return parse_form_body(
-        event.get("body"), is_base64_encoded=event.get("isBase64Encoded", False),
+        event_snapshot.get("body"),
+        is_base64_encoded=event_snapshot.get("isBase64Encoded", False),
     )
