@@ -3,6 +3,7 @@
 import json
 import unicodedata
 from collections.abc import Mapping
+from itertools import islice
 from typing import Any
 
 from zentomic import __version__
@@ -43,11 +44,24 @@ def _valid_proxy_path(value: Any) -> bool:
         return False
 
 
-def _plain_bounded_proxy_container(candidate: Any) -> bool:
-    """Return whether a decoded proxy container has a bounded inert shape."""
-    if type(candidate) is not dict or len(candidate) > MAX_EVENT_FIELDS:
-        return False
-    for key in candidate:
+def _snapshot_plain_bounded_proxy_container(candidate: Any) -> dict | None:
+    """Return a bounded inert proxy snapshot, or None when invalid."""
+    if type(candidate) is not dict:
+        return None
+    # Snapshot each key/value pair together. Besides bounding validation work,
+    # this prevents a concurrent direct-invocation adapter from replacing a
+    # route value after its key has been accepted. Normal API Gateway decoding
+    # still follows the fast exact-dictionary path.
+    try:
+        entries = tuple(islice(candidate.items(), MAX_EVENT_FIELDS + 1))
+    except Exception:
+        return None
+    if len(entries) > MAX_EVENT_FIELDS:
+        return None
+    for entry in entries:
+        if type(entry) is not tuple or len(entry) != 2:
+            return None
+        key = entry[0]
         if (type(key) is not str
                 or not key
                 or len(key) > MAX_EVENT_KEY_CHARACTERS
@@ -56,13 +70,13 @@ def _plain_bounded_proxy_container(candidate: Any) -> bool:
                 # hide or split proxy fields in diagnostics. Visible Unicode
                 # extension keys remain valid within the ASCII key byte budget.
                 or _contains_unsafe_proxy_character(key)):
-            return False
+            return None
         try:
             if len(key.encode("utf-8")) > MAX_EVENT_KEY_BYTES:
-                return False
+                return None
         except UnicodeEncodeError:
-            return False
-    return True
+            return None
+    return dict(entries)
 
 
 def _context_request_id(context: Any) -> str | None:
@@ -159,10 +173,11 @@ def lambda_handler(event: Mapping[str, Any], context: Any) -> dict:
     # API Gateway JSON decoding produces plain dictionaries with plain string
     # keys. Reject programmatic Mapping implementations and active key
     # subclasses before invoking ``get`` or dictionary key comparisons.
-    if not _plain_bounded_proxy_container(event):
+    event_snapshot = _snapshot_plain_bounded_proxy_container(event)
+    if event_snapshot is None:
         return _response(400, {"error": "invalid_request"}, request_id=request_id)
 
-    version = event.get("version", "1.0")
+    version = event_snapshot.get("version", "1.0")
     # API Gateway JSON decoding produces exact built-in strings. Reject active
     # subclasses and bound routing metadata before equality checks so malformed
     # direct invocations cannot carry an unbounded proxy discriminator.
@@ -170,17 +185,19 @@ def lambda_handler(event: Mapping[str, Any], context: Any) -> dict:
             or len(version) > MAX_PROXY_VERSION_CHARACTERS):
         return _response(400, {"error": "invalid_request"}, request_id=request_id)
     if version == "2.0":
-        request_context = event.get("requestContext")
-        if not _plain_bounded_proxy_container(request_context):
+        request_context = _snapshot_plain_bounded_proxy_container(
+            event_snapshot.get("requestContext")
+        )
+        if request_context is None:
             return _response(400, {"error": "invalid_request"}, request_id=request_id)
-        http = request_context.get("http")
-        if not _plain_bounded_proxy_container(http):
+        http = _snapshot_plain_bounded_proxy_container(request_context.get("http"))
+        if http is None:
             return _response(400, {"error": "invalid_request"}, request_id=request_id)
         method = http.get("method")
-        path = event.get("rawPath")
+        path = event_snapshot.get("rawPath")
     elif version == "1.0":
-        method = event.get("httpMethod")
-        path = event.get("path")
+        method = event_snapshot.get("httpMethod")
+        path = event_snapshot.get("path")
     else:
         return _response(400, {"error": "invalid_request"}, request_id=request_id)
 

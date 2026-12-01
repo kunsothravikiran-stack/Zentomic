@@ -5,6 +5,7 @@ import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from itertools import islice as real_islice
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -506,6 +507,46 @@ class HandlerTests(unittest.TestCase):
         original = copy.deepcopy(event)
         lambda_handler(event, None)
         self.assertEqual(event, original)
+
+    def test_route_values_are_read_from_one_event_snapshot(self):
+        event = rest_event()
+        mutated = False
+
+        def mutate_after_iteration(items, limit):
+            snapshot = real_islice(items, limit)
+
+            class MutatingIterator:
+                def __iter__(self):
+                    return self
+
+                def __next__(self):
+                    nonlocal mutated
+                    try:
+                        return next(snapshot)
+                    except StopIteration:
+                        if not mutated:
+                            event.update(httpMethod="POST", path="/missing")
+                            mutated = True
+                        raise
+
+            return MutatingIterator()
+
+        with patch("zentomic.handler.islice", mutate_after_iteration):
+            result = lambda_handler(event, None)
+
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(event, rest_event("POST", "/missing"))
+
+    def test_failing_event_snapshot_returns_a_private_bad_request(self):
+        with patch(
+            "zentomic.handler.islice",
+            side_effect=RuntimeError("synthetic-private-marker"),
+        ):
+            result = lambda_handler(rest_event(), None)
+
+        self.assertEqual(result["statusCode"], 400)
+        self.assertEqual(json.loads(result["body"]), {"error": "invalid_request"})
+        self.assertNotIn("synthetic-private-marker", json.dumps(result))
 
     def test_request_data_is_not_logged_or_reflected(self):
         event = {**http_event(), "body": "synthetic-private-marker", "headers": {"Authorization": "synthetic-token"}}
