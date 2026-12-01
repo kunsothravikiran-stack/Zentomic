@@ -14,6 +14,27 @@ MAX_INTENT_ROUTES = 128
 def _snapshot_intent_routes(routes: Mapping[str, str]) -> dict[str, str]:
     if not isinstance(routes, Mapping):
         raise ValueError("routes must be a mapping")
+    # JSON configuration decoding produces a plain dictionary. Snapshot its
+    # key/value pairs together so a concurrent value replacement cannot make
+    # the returned menu combine labels from one state with targets from
+    # another. Keep the generic Mapping path below for read-only and
+    # programmatic adapters whose iteration contract exposes keys.
+    if type(routes) is dict:
+        try:
+            entries = tuple(islice(routes.items(), MAX_INTENT_ROUTES + 1))
+        except Exception:
+            raise ValueError("routes could not be read") from None
+        if len(entries) > MAX_INTENT_ROUTES:
+            raise ValueError("routes must contain at most 128 entries")
+        if any(
+            type(entry) is not tuple or len(entry) != 2
+            or not _valid_intent_label(entry[0])
+            for entry in entries
+        ):
+            raise ValueError(
+                "intent labels must be nonblank UTF-8 strings of at most 256 bytes"
+            )
+        return dict(entries)
     # Read one extra key before copying values so malformed workspace
     # configuration cannot cause an unbounded snapshot or validation pass.
     try:

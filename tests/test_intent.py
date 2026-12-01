@@ -5,6 +5,7 @@ import copy
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from itertools import islice as real_islice
 from types import MappingProxyType
 from unittest.mock import patch
 
@@ -88,6 +89,29 @@ class IntentRoutingTests(unittest.TestCase):
         }
         self.assertEqual(self.resolve(f"intent-{MAX_INTENT_ROUTES - 1}", routes=routes),
                          f"team-{MAX_INTENT_ROUTES - 1}")
+
+    def test_plain_dictionary_snapshot_keeps_label_target_pairs_together(self):
+        routes = {"sales": "team/Sales"}
+
+        def mutate_after_iteration(items, limit):
+            snapshot = real_islice(items, limit)
+
+            class MutatingIterator:
+                def __iter__(self):
+                    return self
+
+                def __next__(self):
+                    try:
+                        return next(snapshot)
+                    except StopIteration:
+                        routes["sales"] = "team/Support"
+                        raise
+
+            return MutatingIterator()
+
+        with patch("zentomic.intent.islice", mutate_after_iteration):
+            self.assertEqual(self.resolve("sales", routes=routes), "team/Sales")
+        self.assertEqual(routes, {"sales": "team/Support"})
 
     def test_rejects_oversized_menu_before_copying_values(self):
         with self.assertRaisesRegex(
