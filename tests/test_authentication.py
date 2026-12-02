@@ -5,6 +5,7 @@ import copy
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from itertools import islice as real_islice
 from unittest.mock import Mock, patch
 
 from zentomic.authentication import (
@@ -224,6 +225,47 @@ class AuthenticationTests(unittest.TestCase):
         candidate = event("2.0")
         candidate["multiValueHeaders"] = {"X-Twilio-Signature": [SIGNATURE]}
         self.assert_rejected_before_validator(candidate)
+
+    def test_multivalue_signature_growth_cannot_bypass_single_value_check(self):
+        candidate = event()
+        del candidate["headers"]["X-Twilio-Signature"]
+        values = [SIGNATURE]
+        candidate["multiValueHeaders"] = {"X-Twilio-Signature": values}
+
+        def grow_before_value_snapshot(items, limit):
+            if items is values:
+                values.append(SIGNATURE)
+            return real_islice(items, limit)
+
+        validator = Mock(return_value=True)
+        with patch("zentomic.authentication.islice", grow_before_value_snapshot), \
+                self.assertRaisesRegex(
+                    ValueError,
+                    "^webhook signature must have exactly one value$",
+                ):
+            validate_form_event(candidate, public_url=URL, validator=validator)
+        validator.assert_not_called()
+
+    def test_multivalue_signature_snapshot_failure_is_normalized(self):
+        candidate = event()
+        del candidate["headers"]["X-Twilio-Signature"]
+        values = [SIGNATURE]
+        candidate["multiValueHeaders"] = {"X-Twilio-Signature": values}
+
+        def fail_value_snapshot(items, limit):
+            if items is values:
+                raise RuntimeError("synthetic-private-marker")
+            return real_islice(items, limit)
+
+        validator = Mock(return_value=True)
+        with patch("zentomic.authentication.islice", fail_value_snapshot), \
+                self.assertRaisesRegex(
+                    ValueError,
+                    "^webhook signature values could not be read$",
+                ) as caught:
+            validate_form_event(candidate, public_url=URL, validator=validator)
+        validator.assert_not_called()
+        self.assertNotIn("synthetic-private-marker", str(caught.exception))
 
     def assert_rejected_before_validator(self, candidate, public_url=URL):
         validator = Mock(return_value=True)

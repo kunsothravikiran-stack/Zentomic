@@ -66,10 +66,20 @@ def _signature_header(event: Mapping[str, Any]) -> str:
             continue
         value = matches[0]
         if key == "multiValueHeaders":
-            if (event.get("version") == "2.0" or type(value) is not list
-                    or len(value) != 1):
+            if event.get("version") == "2.0" or type(value) is not list:
                 raise ValueError("webhook signature must have exactly one value")
-            value = value[0]
+            # API Gateway JSON decoding yields a plain list, but another thread
+            # can still resize it between a separate length check and indexing.
+            # Snapshot a bounded prefix so duplicate values cannot disappear
+            # from the ambiguity check and an emptying list cannot leak
+            # ``IndexError`` before authentication.
+            try:
+                signature_values = tuple(islice(value, 2))
+            except Exception:
+                raise ValueError("webhook signature values could not be read") from None
+            if len(signature_values) != 1:
+                raise ValueError("webhook signature must have exactly one value")
+            value = signature_values[0]
         # A Twilio HMAC-SHA1 signature is exactly 28 base64 characters. Bound
         # an untrusted header before regular-expression matching so callers of
         # this helper cannot make validation scan an arbitrarily large value.
