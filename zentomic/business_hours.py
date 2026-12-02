@@ -142,8 +142,20 @@ def resolve_business_hours_target(
         raise ValueError("minute_of_day must be an integer from 0 to 1439")
     if not isinstance(hours, Mapping):
         raise ValueError("hours must be a weekday mapping")
-    # Bound arbitrary mappings and list subclasses before allocating snapshots.
-    days = _bounded_snapshot(hours, 8, "hours could not be read")
+    # JSON configuration decoding produces a plain dictionary. Snapshot its
+    # day/window pairs together so a concurrent value replacement cannot make
+    # one policy evaluation combine day keys from one state with windows from
+    # another. Keep key-first handling for generic Mapping adapters below.
+    entries = None
+    if type(hours) is dict:
+        try:
+            entries = tuple(islice(hours.items(), 8))
+        except Exception:
+            raise ValueError("hours could not be read") from None
+        days = tuple(day for day, _windows in entries)
+    else:
+        # Bound arbitrary mappings before allocating a key snapshot.
+        days = _bounded_snapshot(hours, 8, "hours could not be read")
     if len(days) > 7:
         raise ValueError("hours must contain at most 7 days")
     for day in days:
@@ -151,12 +163,13 @@ def resolve_business_hours_target(
             raise ValueError("hours keys must be integers from 0 to 6")
     if len(set(days)) != len(days):
         raise ValueError("hours must not contain duplicate days")
-    active = False
-    for day in days:
+    if entries is None:
         try:
-            windows = hours[day]
+            entries = tuple((day, hours[day]) for day in days)
         except Exception:
             raise ValueError("hours could not be read") from None
+    active = False
+    for day, windows in entries:
         if not isinstance(windows, (list, tuple)):
             raise ValueError("daily hours must be a list or tuple of at most 24 windows")
         snapshot = _bounded_snapshot(

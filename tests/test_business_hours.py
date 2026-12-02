@@ -3,6 +3,7 @@
 import copy
 import unittest
 from collections.abc import Mapping
+from itertools import islice as real_islice
 from unittest.mock import patch
 
 from zentomic.business_hours import resolve_business_hours_target
@@ -51,6 +52,29 @@ class BusinessHoursTests(unittest.TestCase):
         self.assertEqual(hours, before)
         self.assertEqual(self.resolve({0: [(i, i + 1) for i in range(24)]},
                                       minute_of_day=23), "team")
+
+    def test_plain_dictionary_snapshot_keeps_day_windows_together(self):
+        hours = {0: [(0, 1440)]}
+
+        def mutate_after_iteration(items, limit):
+            snapshot = real_islice(items, limit)
+
+            class MutatingIterator:
+                def __iter__(self):
+                    return self
+
+                def __next__(self):
+                    try:
+                        return next(snapshot)
+                    except StopIteration:
+                        hours[0] = []
+                        raise
+
+            return MutatingIterator()
+
+        with patch("zentomic.business_hours.islice", mutate_after_iteration):
+            self.assertEqual(self.resolve(hours), "team")
+        self.assertEqual(hours, {0: []})
 
     def test_local_time_coordinates_are_strict(self):
         for day in (None, True, False, -1, 7, 1.0, "0", []):
