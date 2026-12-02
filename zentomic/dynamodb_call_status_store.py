@@ -3,6 +3,7 @@
 import re
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
+from itertools import islice
 from typing import Any, Protocol
 
 from zentomic.call_status import advance_call_status, is_terminal_call_status
@@ -10,6 +11,7 @@ from zentomic.call_status_store import CallStatusSnapshot, StatusConflictError, 
 
 
 MAX_STATUS_REVISION = 10**38 - 1
+MAX_DYNAMODB_RESPONSE_FIELDS = 16
 _INVALID_SNAPSHOT = "DynamoDB returned an invalid call status snapshot"
 
 
@@ -23,18 +25,37 @@ class DynamoDBStatusClient(Protocol):
         """Atomically check and update one item."""
 
 
-def _plain_dictionary(value: Any) -> bool:
-    """Return whether a low-level SDK mapping is inert before key lookup."""
-    return type(value) is dict and all(type(key) is str for key in value)
+def _snapshot_dictionary(
+    value: Any, *, max_fields: int = MAX_DYNAMODB_RESPONSE_FIELDS,
+) -> dict[str, Any] | None:
+    """Return a bounded copy of one inert low-level SDK dictionary."""
+    if type(value) is not dict:
+        return None
+    # An injected client can share a plain dictionary with another thread.
+    # Snapshot one bounded prefix so growth cannot impose unbounded work or
+    # leak an iteration error, and later lookups cannot mix response states.
+    try:
+        entries = tuple(islice(value.items(), max_fields + 1))
+    except Exception:
+        return None
+    if (len(entries) > max_fields
+            or any(
+                type(entry) is not tuple or len(entry) != 2
+                or type(entry[0]) is not str
+                for entry in entries
+            )):
+        return None
+    return dict(entries)
 
 
 def _matches_string_attribute(value: Any, expected: str) -> bool:
     """Compare one projected key without invoking injected mapping hooks."""
+    attribute = _snapshot_dictionary(value, max_fields=2)
     return (
-        _plain_dictionary(value)
-        and set(value) == {"S"}
-        and type(value["S"]) is str
-        and value["S"] == expected
+        attribute is not None
+        and set(attribute) == {"S"}
+        and type(attribute["S"]) is str
+        and attribute["S"] == expected
     )
 
 
@@ -42,12 +63,13 @@ def _snapshot(item: Any) -> CallStatusSnapshot:
     # Low-level botocore responses are plain dictionaries. Reject mapping
     # subclasses and non-plain keys before membership, iteration, lookup, or
     # equality can invoke behavior supplied by an injected client.
-    if not _plain_dictionary(item):
+    item = _snapshot_dictionary(item)
+    if item is None:
         raise ValueError(_INVALID_SNAPSHOT)
-    status = item.get("call_status")
-    revision = item.get("status_revision")
-    if (not _plain_dictionary(status) or set(status) != {"S"}
-            or not _plain_dictionary(revision) or set(revision) != {"N"}):
+    status = _snapshot_dictionary(item.get("call_status"), max_fields=2)
+    revision = _snapshot_dictionary(item.get("status_revision"), max_fields=2)
+    if (status is None or set(status) != {"S"}
+            or revision is None or set(revision) != {"N"}):
         raise ValueError(_INVALID_SNAPSHOT)
     try:
         is_terminal_call_status(status["S"])
@@ -117,12 +139,13 @@ class DynamoDBCallStatusStore:
                 "#status": "call_status", "#revision": "status_revision",
             },
         )
-        if not _plain_dictionary(result):
+        result = _snapshot_dictionary(result)
+        if result is None:
             raise ValueError(_INVALID_SNAPSHOT)
         if "Item" not in result:
             return CallStatusSnapshot()
-        item = result["Item"]
-        if (not _plain_dictionary(item)
+        item = _snapshot_dictionary(result["Item"])
+        if (item is None
                 or any(
                     not _matches_string_attribute(item.get(name), value["S"])
                     for name, value in key.items()
@@ -182,12 +205,17 @@ class DynamoDBCallStatusStore:
             # Botocore supplies plain dictionaries here. Reject programmatic
             # mapping, key, and string subclasses before invoking ``get`` or
             # equality hooks that could disguise a failure as a write conflict.
-            details = response.get("Error") if _plain_dictionary(response) else None
-            code = details.get("Code") if _plain_dictionary(details) else None
+            response = _snapshot_dictionary(response)
+            details = (
+                _snapshot_dictionary(response.get("Error"))
+                if response is not None else None
+            )
+            code = details.get("Code") if details is not None else None
             if type(code) is str and code == "ConditionalCheckFailedException":
                 raise StatusConflictError("call status revision conflict") from None
             raise
-        if (not _plain_dictionary(result)
+        result = _snapshot_dictionary(result)
+        if (result is None
                 or _snapshot(result.get("Attributes")) != proposed):
             raise ValueError(_INVALID_SNAPSHOT)
         return proposed

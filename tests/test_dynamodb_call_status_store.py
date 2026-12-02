@@ -3,8 +3,8 @@
 import unittest
 from copy import deepcopy
 from decimal import Decimal
-from itertools import product
-from unittest.mock import Mock
+from itertools import islice as real_islice, product
+from unittest.mock import Mock, patch
 
 from tests.test_voice_flow import ACCOUNT, CALL, callback
 from zentomic.call_status_event import retry_call_status_event
@@ -213,6 +213,49 @@ class DynamoDBCallStatusStoreTests(unittest.TestCase):
             ):
                 self.client.update_item.return_value = response
                 self.observe()
+
+    def test_response_growth_cannot_bypass_bound_or_leak_failure(self):
+        response = {"Item": item()}
+
+        def grow_response_before_snapshot(items, limit):
+            if limit == 17:
+                response.update({f"Extra{index}": None for index in range(16)})
+            return real_islice(items, limit)
+
+        self.client.get_item.return_value = response
+        with patch(
+            "zentomic.dynamodb_call_status_store.islice",
+            grow_response_before_snapshot,
+        ), self.assertRaisesRegex(
+            ValueError, "^DynamoDB returned an invalid call status snapshot$",
+        ):
+            self.load()
+
+        response = {"Item": item()}
+        self.client.get_item.return_value = response
+
+        def fail_response_snapshot(items, limit):
+            if limit == 17:
+                raise RuntimeError("synthetic-private-marker")
+            return real_islice(items, limit)
+
+        with patch(
+            "zentomic.dynamodb_call_status_store.islice",
+            fail_response_snapshot,
+        ), self.assertRaisesRegex(
+            ValueError, "^DynamoDB returned an invalid call status snapshot$",
+        ) as caught:
+            self.load()
+        self.assertNotIn("synthetic-private-marker", str(caught.exception))
+
+    def test_oversized_response_is_rejected(self):
+        response = {"Item": item()}
+        response.update({f"Extra{index}": None for index in range(16)})
+        self.client.get_item.return_value = response
+        with self.assertRaisesRegex(
+            ValueError, "^DynamoDB returned an invalid call status snapshot$",
+        ):
+            self.load()
 
     def test_active_projected_key_attributes_are_rejected_without_running_overrides(self):
         class ActiveDictionary(dict):
