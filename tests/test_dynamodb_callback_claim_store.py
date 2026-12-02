@@ -2,7 +2,8 @@
 
 import copy
 import unittest
-from unittest.mock import Mock
+from itertools import islice as real_islice
+from unittest.mock import Mock, patch
 
 from tests.test_callback_claim_store import ACCOUNT, CALL, URL, callback
 from zentomic.callback_claim_store import CallbackReplayError, validate_and_claim_call_event
@@ -199,6 +200,53 @@ class DynamoDBCallbackClaimTests(unittest.TestCase):
             self.assertEqual(str(caught.exception),
                              "DynamoDB returned an invalid callback claim response")
             client.put_item.assert_called_once()
+
+    def test_response_growth_cannot_bypass_bound_or_leak_failure(self):
+        response = {}
+
+        def grow_response_before_snapshot(items, limit):
+            if limit == 17:
+                response.update({f"Extra{index}": None for index in range(17)})
+            return real_islice(items, limit)
+
+        client = Mock()
+        client.put_item.return_value = response
+        with patch(
+            "zentomic.dynamodb_callback_claim_store.islice",
+            grow_response_before_snapshot,
+        ), self.assertRaisesRegex(
+            ValueError, "^DynamoDB returned an invalid callback claim response$",
+        ):
+            self.store(client).claim("workspace", "call", "step")
+
+        def fail_response_snapshot(items, limit):
+            raise RuntimeError("synthetic-private-marker")
+
+        client.put_item.return_value = {}
+        with patch(
+            "zentomic.dynamodb_callback_claim_store.islice",
+            fail_response_snapshot,
+        ), self.assertRaisesRegex(
+            ValueError, "^DynamoDB returned an invalid callback claim response$",
+        ) as caught:
+            self.store(client).claim("workspace", "call", "step")
+        self.assertNotIn("synthetic-private-marker", str(caught.exception))
+
+    def test_oversized_responses_and_error_metadata_are_rejected(self):
+        oversized = {f"Extra{index}": None for index in range(17)}
+        client = Mock()
+        client.put_item.return_value = oversized
+        with self.assertRaisesRegex(
+            ValueError, "^DynamoDB returned an invalid callback claim response$",
+        ):
+            self.store(client).claim("workspace", "call", "step")
+
+        error = ClientError("ConditionalCheckFailedException")
+        error.response.update(oversized)
+        client.put_item.side_effect = error
+        with self.assertRaises(ClientError) as caught:
+            self.store(client).claim("workspace", "call", "step")
+        self.assertIs(caught.exception, error)
 
     def test_saved_claim_survives_uncertain_write_acknowledgment(self):
         for failure in (TimeoutError(), None, []):

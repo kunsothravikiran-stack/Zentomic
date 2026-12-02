@@ -2,9 +2,13 @@
 
 import re
 from collections.abc import Callable
+from itertools import islice
 from typing import Any, Protocol
 
 from zentomic.callback_claim_store import _key
+
+
+MAX_DYNAMODB_RESPONSE_FIELDS = 16
 
 
 class DynamoDBClaimClient(Protocol):
@@ -14,9 +18,22 @@ class DynamoDBClaimClient(Protocol):
         """Conditionally create an item using AttributeValue dictionaries."""
 
 
-def _plain_dictionary(value: Any) -> bool:
-    """Return whether a low-level SDK mapping is inert before key lookup."""
-    return type(value) is dict and all(type(key) is str for key in value)
+def _snapshot_dictionary(value: Any) -> dict[str, Any] | None:
+    """Return a bounded copy of one inert low-level SDK dictionary."""
+    if type(value) is not dict:
+        return None
+    try:
+        entries = tuple(islice(value.items(), MAX_DYNAMODB_RESPONSE_FIELDS + 1))
+    except Exception:
+        return None
+    if (len(entries) > MAX_DYNAMODB_RESPONSE_FIELDS
+            or any(
+                type(entry) is not tuple or len(entry) != 2
+                or type(entry[0]) is not str
+                for entry in entries
+            )):
+        return None
+    return dict(entries)
 
 
 class DynamoDBCallbackClaimStore:
@@ -79,17 +96,20 @@ class DynamoDBCallbackClaimStore:
                 ReturnValues="NONE", ReturnValuesOnConditionCheckFailure="NONE",
             )
         except Exception as error:
-            response = getattr(error, "response", None)
+            response = _snapshot_dictionary(getattr(error, "response", None))
             # Botocore supplies plain dictionaries here. Reject programmatic
             # mapping, key, and string subclasses before invoking ``get`` or
             # equality hooks that could disguise a failure as a harmless replay.
-            details = response.get("Error") if _plain_dictionary(response) else None
-            code = details.get("Code") if _plain_dictionary(details) else None
+            details = (
+                _snapshot_dictionary(response.get("Error"))
+                if response is not None else None
+            )
+            code = details.get("Code") if details is not None else None
             if type(code) is str and code == "ConditionalCheckFailedException":
                 return False
             raise
         # Botocore returns a plain dictionary. Do not accept an active mapping
         # subclass or non-plain key from an injected client as success.
-        if not _plain_dictionary(result):
+        if _snapshot_dictionary(result) is None:
             raise ValueError("DynamoDB returned an invalid callback claim response")
         return True
