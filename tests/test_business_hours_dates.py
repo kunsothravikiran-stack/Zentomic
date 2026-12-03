@@ -3,6 +3,7 @@
 import copy
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
+from itertools import islice as real_islice
 import unittest
 from unittest.mock import patch
 
@@ -134,6 +135,35 @@ class BusinessHoursDateTests(unittest.TestCase):
         for overrides in (InvalidDates(), DuplicateDates()):
             with self.subTest(overrides=type(overrides).__name__), self.assertRaises(ValueError):
                 self.resolve(overrides)
+
+    def test_plain_dictionary_snapshot_keeps_date_windows_together(self):
+        target_date = date(2026, 1, 5)
+        overrides = {target_date: [(0, 1440)]}
+        dictionary_snapshots = 0
+
+        def mutate_after_date_snapshot(items, limit):
+            nonlocal dictionary_snapshots
+            snapshot = real_islice(items, limit)
+            if type(items) is type({}.items()):
+                dictionary_snapshots += 1
+                if dictionary_snapshots == 2:
+                    class MutatingIterator:
+                        def __iter__(self):
+                            return self
+
+                        def __next__(self):
+                            try:
+                                return next(snapshot)
+                            except StopIteration:
+                                overrides[target_date] = []
+                                raise
+
+                    return MutatingIterator()
+            return snapshot
+
+        with patch("zentomic.business_hours.islice", mutate_after_date_snapshot):
+            self.assertEqual(self.resolve(overrides, hours={}), "team")
+        self.assertEqual(overrides, {target_date: []})
 
     def test_override_adapter_failures_use_private_configuration_errors(self):
         first = date(2026, 1, 5)

@@ -85,10 +85,23 @@ def resolve_business_hours_target_at(
         return target
     if not isinstance(date_overrides, Mapping):
         raise ValueError("date_overrides must be a local-date mapping")
-    dates = _bounded_snapshot(
-        date_overrides, MAX_DATE_OVERRIDES + 1,
-        "date_overrides could not be read",
-    )
+    # JSON configuration decoding produces a plain dictionary. Snapshot each
+    # date and its windows together so concurrent replacement cannot make this
+    # evaluation validate keys from one state and route with values from another.
+    override_entries = None
+    if type(date_overrides) is dict:
+        try:
+            override_entries = tuple(islice(
+                date_overrides.items(), MAX_DATE_OVERRIDES + 1,
+            ))
+        except Exception:
+            raise ValueError("date_overrides could not be read") from None
+        dates = tuple(day for day, _windows in override_entries)
+    else:
+        dates = _bounded_snapshot(
+            date_overrides, MAX_DATE_OVERRIDES + 1,
+            "date_overrides could not be read",
+        )
     if len(dates) > MAX_DATE_OVERRIDES:
         raise ValueError("date_overrides must contain at most 366 dates")
     for day in dates:
@@ -97,11 +110,14 @@ def resolve_business_hours_target_at(
             raise ValueError("date_overrides keys must be exact date objects")
     if len(set(dates)) != len(dates):
         raise ValueError("date_overrides must not contain duplicate dates")
-    for day in dates:
+    if override_entries is None:
         try:
-            windows = date_overrides[day]
+            override_entries = tuple(
+                (day, date_overrides[day]) for day in dates
+            )
         except Exception:
             raise ValueError("date_overrides could not be read") from None
+    for day, windows in override_entries:
         override_target = resolve_business_hours_target(
             {weekday: windows}, weekday=weekday, minute_of_day=minute,
             open_target=open_target, closed_target=closed_target,
