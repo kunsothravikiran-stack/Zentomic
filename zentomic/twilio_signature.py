@@ -83,7 +83,13 @@ def _validate_twilio_signature(
     # The transport decoder produces a plain dictionary. Reject custom
     # mappings before invoking their ``items`` extension point so unauthenticated
     # request material cannot execute adapter behavior during verification.
-    entries = tuple(islice(fields.items(), MAX_FORM_FIELDS + 1))
+    # A caller can share even a plain dictionary with another thread. Snapshot
+    # one bounded prefix before validation so concurrent resizing cannot leak
+    # an iteration failure or mix values from later request state.
+    try:
+        entries = tuple(islice(fields.items(), MAX_FORM_FIELDS + 1))
+    except Exception:
+        return False
     if len(entries) > MAX_FORM_FIELDS:
         return False
     for entry in entries:

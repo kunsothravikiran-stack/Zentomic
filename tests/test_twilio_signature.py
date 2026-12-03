@@ -5,6 +5,7 @@ import functools
 import hashlib
 import hmac
 import unittest
+from itertools import islice as real_islice
 from unittest.mock import patch
 
 from zentomic import twilio_signature as twilio_signature_module
@@ -97,6 +98,27 @@ class TwilioSignatureTests(unittest.TestCase):
             side_effect=AssertionError("duplicate fields must not be sorted"),
         ):
             self.assertFalse(self.validate(fields=fields, signature=signature))
+
+    def test_field_growth_cannot_bypass_bound(self):
+        fields = {}
+
+        def grow_fields_before_snapshot(items, limit):
+            fields.update({str(index): "" for index in range(MAX_FORM_FIELDS + 1)})
+            return real_islice(items, limit)
+
+        with patch(
+            "zentomic.twilio_signature.islice", grow_fields_before_snapshot,
+        ):
+            self.assertFalse(self.validate(fields=fields))
+
+    def test_field_snapshot_failure_returns_false_privately(self):
+        def fail_snapshot(items, limit):
+            raise RuntimeError("synthetic-private-marker")
+
+        with patch(
+            "zentomic.twilio_signature.islice", fail_snapshot,
+        ):
+            self.assertFalse(self.validate(fields={}))
 
     def test_rejects_field_names_outside_transport_contract(self):
         names = (
