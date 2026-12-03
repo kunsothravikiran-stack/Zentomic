@@ -3,6 +3,7 @@
 import json
 import unittest
 from collections.abc import Mapping
+from itertools import islice as real_islice
 from unittest.mock import Mock, patch
 
 from zentomic.voicemail_retention import (
@@ -415,6 +416,73 @@ class PurgeDueVoicemailExpiryBatchTests(unittest.TestCase):
             VoicemailExpiryPurgeBatchCounts.from_telemetry(
                 OversizedTelemetry()
             )
+
+    def test_counts_snapshot_plain_telemetry_pairs_together(self):
+        counts = VoicemailExpiryPurgeBatchCounts(
+            discovered=0,
+            purged=0,
+            conflicted=0,
+            missing=0,
+            discovery_limit_reached=False,
+        )
+        telemetry = counts.as_telemetry()
+
+        def mutate_after_snapshot(items, limit):
+            snapshot = tuple(real_islice(items, limit))
+            telemetry["discovered"] = 1
+            telemetry["unconfirmed"] = 1
+            telemetry["follow_up_recommended"] = True
+            telemetry["follow_up_action"] = "retry"
+            telemetry["follow_up_reasons"] = ("no_receipt",)
+            return iter(snapshot)
+
+        with patch(
+            "zentomic.voicemail_retention.islice", mutate_after_snapshot,
+        ):
+            self.assertEqual(
+                VoicemailExpiryPurgeBatchCounts.from_telemetry(telemetry),
+                counts,
+            )
+
+    def test_counts_reject_plain_telemetry_growth_during_snapshot(self):
+        telemetry = VoicemailExpiryPurgeBatchCounts(
+            discovered=0,
+            purged=0,
+            conflicted=0,
+            missing=0,
+            discovery_limit_reached=False,
+        ).as_telemetry()
+
+        def grow_before_snapshot(items, limit):
+            telemetry["extra"] = None
+            return real_islice(items, limit)
+
+        with patch(
+            "zentomic.voicemail_retention.islice", grow_before_snapshot,
+        ), self.assertRaisesRegex(
+            ValueError,
+            "^telemetry fields must exactly match schema version 1$",
+        ):
+            VoicemailExpiryPurgeBatchCounts.from_telemetry(telemetry)
+
+    def test_counts_normalize_plain_telemetry_snapshot_failure(self):
+        telemetry = VoicemailExpiryPurgeBatchCounts(
+            discovered=0,
+            purged=0,
+            conflicted=0,
+            missing=0,
+            discovery_limit_reached=False,
+        ).as_telemetry()
+
+        with patch(
+            "zentomic.voicemail_retention.islice",
+            side_effect=RuntimeError("customer-secret-reference"),
+        ), self.assertRaisesRegex(
+            ValueError, "^telemetry mapping is unavailable$",
+        ) as raised:
+            VoicemailExpiryPurgeBatchCounts.from_telemetry(telemetry)
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
 
     def test_counts_bound_direct_telemetry_field_name_hashing(self):
         valid = VoicemailExpiryPurgeBatchCounts(

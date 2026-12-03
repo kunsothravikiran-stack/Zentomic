@@ -199,10 +199,25 @@ class VoicemailExpiryPurgeBatchCounts:
         """
         if not isinstance(telemetry, Mapping):
             raise ValueError("telemetry must be a mapping")
-        try:
-            keys = tuple(islice(telemetry, len(_TELEMETRY_FIELDS) + 1))
-        except Exception:
-            raise ValueError("telemetry mapping is unavailable") from None
+        # JSON decoding produces a plain dictionary. Snapshot its bounded key
+        # and value pairs together so concurrent mutation cannot make schema
+        # validation inspect one state and value restoration read another.
+        if type(telemetry) is dict:
+            try:
+                entries = tuple(islice(
+                    telemetry.items(), len(_TELEMETRY_FIELDS) + 1,
+                ))
+            except Exception:
+                raise ValueError("telemetry mapping is unavailable") from None
+            keys = tuple(key for key, _value in entries)
+            telemetry = dict(entries)
+        else:
+            try:
+                keys = tuple(islice(
+                    telemetry, len(_TELEMETRY_FIELDS) + 1,
+                ))
+            except Exception:
+                raise ValueError("telemetry mapping is unavailable") from None
         if (
             len(keys) != len(_TELEMETRY_FIELDS)
             or any(
@@ -213,10 +228,11 @@ class VoicemailExpiryPurgeBatchCounts:
             or set(keys) != _TELEMETRY_FIELDS
         ):
             raise ValueError("telemetry fields must exactly match schema version 1")
-        try:
-            telemetry = {key: telemetry[key] for key in keys}
-        except Exception:
-            raise ValueError("telemetry mapping is unavailable") from None
+        if type(telemetry) is not dict:
+            try:
+                telemetry = {key: telemetry[key] for key in keys}
+            except Exception:
+                raise ValueError("telemetry mapping is unavailable") from None
         schema_version = telemetry["schema_version"]
         if (
             type(schema_version) is not int
