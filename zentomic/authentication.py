@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from zentomic.webhook_event import (
     MAX_HEADER_FIELDS,
+    _snapshot_plain_dictionary,
     _valid_header_name,
     parse_form_event,
 )
@@ -23,9 +24,17 @@ _INVALID_URL_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 
 
 def _signature_header(event: Mapping[str, Any]) -> str:
+    # Transport parsing snapshots the event, but the caller retains the
+    # original mutable dictionary. Take a fresh bounded snapshot for this
+    # authentication phase so proxy version and both header containers come
+    # from one state instead of separate reads that concurrent mutation could
+    # mix. Nested header dictionaries are independently snapshotted below.
+    if type(event) is not dict:
+        raise ValueError("event must be a plain dictionary")
+    event_snapshot = _snapshot_plain_dictionary(event, "event")
     values = []
     for key in ("headers", "multiValueHeaders"):
-        headers = event.get(key)
+        headers = event_snapshot.get(key)
         if headers is None:
             continue
         # Transport validation accepts only inert built-in dictionaries. The
@@ -66,7 +75,7 @@ def _signature_header(event: Mapping[str, Any]) -> str:
             continue
         value = matches[0]
         if key == "multiValueHeaders":
-            if event.get("version") == "2.0" or type(value) is not list:
+            if event_snapshot.get("version") == "2.0" or type(value) is not list:
                 raise ValueError("webhook signature must have exactly one value")
             # API Gateway JSON decoding yields a plain list, but another thread
             # can still resize it between a separate length check and indexing.

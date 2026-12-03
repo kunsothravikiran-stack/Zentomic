@@ -246,6 +246,31 @@ class AuthenticationTests(unittest.TestCase):
             validate_form_event(candidate, public_url=URL, validator=validator)
         validator.assert_not_called()
 
+    def test_signature_rescan_keeps_proxy_version_with_header_snapshot(self):
+        candidate = event()
+        del candidate["headers"]["X-Twilio-Signature"]
+        candidate["multiValueHeaders"] = {"X-Twilio-Signature": [SIGNATURE]}
+
+        def mutate_version_during_header_scan(items, limit):
+            candidate["version"] = "2.0"
+            return real_islice(items, limit)
+
+        validator = Mock(return_value=True)
+        with patch(
+            "zentomic.authentication.islice",
+            mutate_version_during_header_scan,
+        ):
+            fields = validate_form_event(
+                candidate, public_url=URL, validator=validator,
+            )
+        self.assertEqual(fields["Digits"], "1")
+        validator.assert_called_once_with(
+            URL,
+            {"Digits": "1", "Unknown": " value ", "Empty": "", "Unicode": "é"},
+            SIGNATURE,
+        )
+        self.assertEqual(candidate["version"], "2.0")
+
     def test_multivalue_signature_snapshot_failure_is_normalized(self):
         candidate = event()
         del candidate["headers"]["X-Twilio-Signature"]
