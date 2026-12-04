@@ -117,6 +117,41 @@ class AuthenticationTests(unittest.TestCase):
             validator.assert_not_called()
             self.assertFalse(active.touched)
 
+    def test_signature_rescan_rejects_mutated_active_proxy_version(self):
+        class ActiveVersion(str):
+            touched = False
+
+            def __len__(self):
+                self.touched = True
+                raise AssertionError("active proxy version length must not run")
+
+            def __eq__(self, other):
+                self.touched = True
+                raise AssertionError("active proxy version comparison must not run")
+
+            __hash__ = str.__hash__
+
+        candidate = event()
+        active = ActiveVersion("1.0")
+        validator = Mock(return_value=True)
+
+        def mutate_version(_event):
+            candidate["version"] = active
+            return {"Digits": "1"}
+
+        with patch(
+            "zentomic.authentication.parse_form_event",
+            side_effect=mutate_version,
+        ), self.assertRaisesRegex(
+            ValueError,
+            "^unsupported proxy event version$",
+        ):
+            validate_form_event(
+                candidate, public_url=URL, validator=validator,
+            )
+        validator.assert_not_called()
+        self.assertFalse(active.touched)
+
     def test_invalid_or_missing_signature_never_reaches_validator(self):
         for value in (None, [], True, "", "synthetic", "é" * 28, SIGNATURE + " ",
                       SIGNATURE + "," + SIGNATURE, "A" * 10000):

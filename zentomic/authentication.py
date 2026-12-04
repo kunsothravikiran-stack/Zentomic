@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from zentomic.webhook_event import (
     MAX_HEADER_FIELDS,
+    MAX_PROXY_VERSION_CHARACTERS,
     _snapshot_plain_dictionary,
     _valid_header_name,
     parse_form_event,
@@ -32,6 +33,15 @@ def _signature_header(event: Mapping[str, Any]) -> str:
     if type(event) is not dict:
         raise ValueError("event must be a plain dictionary")
     event_snapshot = _snapshot_plain_dictionary(event, "event")
+    version = event_snapshot.get("version", "1.0")
+    # Transport validation happened before this fresh snapshot. Reapply the
+    # inert version boundary so concurrent mutation cannot execute a string
+    # subclass comparison or make the signature scan interpret a different
+    # proxy shape from unchecked state.
+    if (type(version) is not str
+            or len(version) > MAX_PROXY_VERSION_CHARACTERS
+            or version not in {"1.0", "2.0"}):
+        raise ValueError("unsupported proxy event version")
     values = []
     for key in ("headers", "multiValueHeaders"):
         headers = event_snapshot.get(key)
@@ -75,7 +85,7 @@ def _signature_header(event: Mapping[str, Any]) -> str:
             continue
         value = matches[0]
         if key == "multiValueHeaders":
-            if event_snapshot.get("version") == "2.0" or type(value) is not list:
+            if version == "2.0" or type(value) is not list:
                 raise ValueError("webhook signature must have exactly one value")
             # API Gateway JSON decoding yields a plain list, but another thread
             # can still resize it between a separate length check and indexing.
