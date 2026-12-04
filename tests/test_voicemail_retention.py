@@ -581,6 +581,72 @@ class PurgeDueVoicemailExpiryBatchTests(unittest.TestCase):
         ):
             VoicemailExpiryPurgeBatchCounts.from_telemetry(telemetry)
 
+    def test_counts_snapshot_direct_telemetry_follow_up_reasons(self):
+        counts = VoicemailExpiryPurgeBatchCounts(
+            discovered=1,
+            purged=0,
+            conflicted=0,
+            missing=1,
+            discovery_limit_reached=False,
+        )
+        telemetry = counts.as_telemetry()
+        reasons = list(telemetry["follow_up_reasons"])
+        telemetry["follow_up_reasons"] = reasons
+
+        def mutate_after_reason_snapshot(items, limit):
+            snapshot = real_islice(items, limit)
+            if items is not reasons:
+                return snapshot
+
+            class MutatingIterator:
+                def __iter__(self):
+                    return self
+
+                def __next__(self):
+                    try:
+                        return next(snapshot)
+                    except StopIteration:
+                        reasons[:] = ["conflicted"]
+                        raise
+
+            return MutatingIterator()
+
+        with patch(
+            "zentomic.voicemail_retention.islice",
+            mutate_after_reason_snapshot,
+        ):
+            self.assertEqual(
+                VoicemailExpiryPurgeBatchCounts.from_telemetry(telemetry),
+                counts,
+            )
+        self.assertEqual(reasons, ["conflicted"])
+
+    def test_counts_normalize_follow_up_reason_snapshot_failure(self):
+        telemetry = VoicemailExpiryPurgeBatchCounts(
+            discovered=1,
+            purged=0,
+            conflicted=0,
+            missing=1,
+            discovery_limit_reached=False,
+        ).as_telemetry()
+        reasons = list(telemetry["follow_up_reasons"])
+        telemetry["follow_up_reasons"] = reasons
+
+        def fail_reason_snapshot(items, limit):
+            if items is reasons:
+                raise RuntimeError("customer-secret-reference")
+            return real_islice(items, limit)
+
+        with patch(
+            "zentomic.voicemail_retention.islice", fail_reason_snapshot,
+        ), self.assertRaisesRegex(
+            ValueError, "^telemetry follow_up_reasons is unavailable$",
+        ) as raised:
+            VoicemailExpiryPurgeBatchCounts.from_telemetry(telemetry)
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+        self.assertNotIn("customer-secret-reference", str(raised.exception))
+
     def test_counts_bound_direct_telemetry_integers_before_arithmetic(self):
         oversized_count = 10 ** (
             VOICEMAIL_EXPIRY_PURGE_TELEMETRY_MAX_BYTES + 500

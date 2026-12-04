@@ -267,11 +267,25 @@ class VoicemailExpiryPurgeBatchCounts:
                 raise ValueError(f"telemetry {field} does not match scalar outcomes")
 
         reasons = telemetry["follow_up_reasons"]
+        if type(reasons) not in (list, tuple):
+            raise ValueError(
+                "telemetry follow_up_reasons does not match scalar outcomes"
+            )
+        # JSON decoding produces a mutable plain list. Snapshot only the
+        # bounded prefix before validating it so concurrent resizing cannot
+        # mix the length, element-type, and equality checks across states.
+        try:
+            reasons = tuple(islice(
+                reasons, len(expected["follow_up_reasons"]) + 1,
+            ))
+        except Exception:
+            raise ValueError(
+                "telemetry follow_up_reasons is unavailable"
+            ) from None
         if (
-            type(reasons) not in (list, tuple)
-            or len(reasons) > len(expected["follow_up_reasons"])
+            len(reasons) > len(expected["follow_up_reasons"])
             or any(type(reason) is not str for reason in reasons)
-            or tuple(reasons) != expected["follow_up_reasons"]
+            or reasons != expected["follow_up_reasons"]
         ):
             raise ValueError(
                 "telemetry follow_up_reasons does not match scalar outcomes"
