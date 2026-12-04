@@ -977,6 +977,37 @@ class PurgeDueVoicemailExpiryBatchTests(unittest.TestCase):
                     **outcomes,
                 )
 
+    def test_report_validates_candidates_before_hashing_them(self):
+        class ActiveCallSid(str):
+            def __hash__(self):
+                raise AssertionError("active call SID hashing must not run")
+
+            def __eq__(self, other):
+                raise AssertionError("active call SID comparison must not run")
+
+        valid = self.add_expiry("call", "a", 8_000)
+        invalid_candidates = (
+            DueVoicemailExpiry(
+                ActiveCallSid(valid.call_sid),
+                valid.recording_sid,
+                valid.snapshot,
+            ),
+            DueVoicemailExpiry(
+                valid.call_sid,
+                valid.recording_sid,
+                VoicemailRecordingStatusSnapshot(),
+            ),
+        )
+        for candidate in invalid_candidates:
+            with self.subTest(candidate=type(candidate.call_sid).__name__), \
+                    self.assertRaises(ValueError):
+                VoicemailExpiryPurgeBatchReport(
+                    discovered=(candidate,),
+                    purged=(candidate,),
+                    conflicted=(),
+                    missing=(),
+                )
+
     def test_unexpected_purge_errors_propagate(self):
         candidate = self.add_expiry("call", "a", 8_000)
         store = Mock()

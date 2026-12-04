@@ -7,6 +7,9 @@ The companion
 `purge_due_voicemail_recording_status_expiry_batch_report` returns immutable
 `discovered`, `purged`, `conflicted`, and `missing` partitions. Workers can use
 those partitions for metrics without re-reading state that may have changed.
+Direct report construction validates every identifier and scheduled tombstone
+before hashing candidates, so malformed adapter values fail closed without
+executing active string hash or equality hooks.
 The clearer `no_receipt` alias exposes the legacy `missing` partition without
 claiming that storage was observed to be absent. A `None` purge result provides
 no atomic receipt, and the batch deliberately does not perform a follow-up read.

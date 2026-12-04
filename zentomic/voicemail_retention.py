@@ -8,6 +8,8 @@ from typing import Literal, Protocol
 
 from zentomic.voicemail_status_store import (
     DueVoicemailExpiry,
+    _key as _voicemail_status_key,
+    _validate_snapshot,
     list_due_voicemail_recording_status_expiries,
     purge_due_voicemail_recording_status_expiry,
     VoicemailStatusConflictError,
@@ -408,6 +410,25 @@ class VoicemailExpiryPurgeBatchReport:
                 raise ValueError(
                     f"{name} candidates must be exact DueVoicemailExpiry values"
                 )
+            for candidate in candidates:
+                # Validate inert identifiers and the nested tombstone before
+                # hashing candidates below. Direct report construction must not
+                # let malformed adapter values execute string hash/equality
+                # overrides or masquerade as retention work.
+                recording_sid = _voicemail_status_key(
+                    "_", candidate.call_sid, candidate.recording_sid,
+                )[2]
+                snapshot = _validate_snapshot(
+                    candidate.snapshot,
+                    recording_sid=recording_sid,
+                    source="batch report",
+                )
+                if (snapshot.status is not None
+                        or snapshot.expiry_version is None
+                        or snapshot.purge_after_ms is None):
+                    raise ValueError(
+                        f"{name} candidates must identify scheduled tombstones"
+                    )
         if len(self.discovered) > self.limit:
             raise ValueError("discovered candidates must not exceed the batch limit")
 
