@@ -9,6 +9,7 @@ from zentomic.call_status import advance_call_status, is_terminal_call_status
 
 
 MAX_STATUS_IDENTIFIER_BYTES = 256
+MAX_STATUS_REVISION = 10**38 - 1
 _IDENTIFIER_ERROR = (
     "status identifiers must be nonblank UTF-8 strings of at most 256 bytes"
 )
@@ -110,10 +111,15 @@ class InMemoryCallStatusStore:
         Success (including a terminal snapshot) does not authorize cleanup.
         At capacity, new keys raise StatusCapacityError; existing keys retain
         normal revision/transition semantics. Never evict terminal observations.
+        Revisions share the durable adapter's ``10**38 - 1`` ceiling so this
+        test double cannot approve state that DynamoDB would reject.
         """
         key = _key(workspace_id, call_sid)
-        if type(expected_revision) is not int or expected_revision < 0:
-            raise ValueError("expected_revision must be a nonnegative integer")
+        if (type(expected_revision) is not int
+                or not 0 <= expected_revision <= MAX_STATUS_REVISION):
+            raise ValueError(
+                "expected_revision must be an integer from 0 to 10**38 - 1"
+            )
         is_terminal_call_status(incoming_status)
         with self._lock:
             current = self._states.get(key, CallStatusSnapshot())
@@ -122,6 +128,8 @@ class InMemoryCallStatusStore:
             status = advance_call_status(current.status, incoming_status)
             if status == current.status:
                 return current
+            if current.revision == MAX_STATUS_REVISION:
+                raise ValueError("call status revision limit reached")
             if key not in self._states and len(self._states) >= self._max_entries:
                 raise StatusCapacityError("call status capacity reached")
             updated = CallStatusSnapshot(status, current.revision + 1)

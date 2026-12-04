@@ -7,10 +7,14 @@ from itertools import islice
 from typing import Any, Protocol
 
 from zentomic.call_status import advance_call_status, is_terminal_call_status
-from zentomic.call_status_store import CallStatusSnapshot, StatusConflictError, _key
+from zentomic.call_status_store import (
+    MAX_STATUS_REVISION,
+    CallStatusSnapshot,
+    StatusConflictError,
+    _key,
+)
 
 
-MAX_STATUS_REVISION = 10**38 - 1
 MAX_DYNAMODB_RESPONSE_FIELDS = 16
 _INVALID_SNAPSHOT = "DynamoDB returned an invalid call status snapshot"
 

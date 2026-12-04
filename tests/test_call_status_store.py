@@ -6,7 +6,8 @@ from dataclasses import FrozenInstanceError
 from threading import Barrier
 
 from zentomic.call_status_store import (
-    InMemoryCallStatusStore, StatusCapacityError, StatusConflictError,
+    MAX_STATUS_REVISION, CallStatusSnapshot, InMemoryCallStatusStore,
+    StatusCapacityError, StatusConflictError,
 )
 
 
@@ -76,6 +77,28 @@ class CallStatusStoreTests(unittest.TestCase):
         # Even a no-op requires the current revision.
         with self.assertRaises(StatusConflictError):
             self.observe("busy", active.revision)
+
+    def test_revision_limit_matches_durable_store_contract(self):
+        key = ("workspace-a", "call-a")
+        maximum = CallStatusSnapshot("ringing", MAX_STATUS_REVISION)
+        self.store._states[key] = maximum
+
+        # A no-op remains readable at the boundary without spending a revision.
+        self.assertEqual(self.observe("queued", MAX_STATUS_REVISION), maximum)
+        with self.assertRaisesRegex(
+            ValueError, "^call status revision limit reached$",
+        ):
+            self.observe("completed", MAX_STATUS_REVISION)
+        self.assertEqual(self.store.load(*key), maximum)
+
+    def test_expected_revision_rejects_values_outside_durable_range(self):
+        for revision in (-1, MAX_STATUS_REVISION + 1, True, 1.0, "1", None):
+            with self.subTest(revision=revision), self.assertRaisesRegex(
+                ValueError,
+                "^expected_revision must be an integer from 0 to 10\\*\\*38 - 1$",
+            ):
+                self.observe("ringing", revision)
+        self.assertEqual(self.store.load("workspace-a", "call-a").revision, 0)
 
     def test_two_writers_using_one_revision_cannot_both_succeed(self):
         barrier = Barrier(2)
@@ -205,7 +228,7 @@ class CallStatusStoreTests(unittest.TestCase):
 
     def test_invalid_input_never_changes_state_or_reflects_identifiers(self):
         saved = self.observe("completed")
-        for revision in (-1, True, 1.0, "1", None):
+        for revision in (-1, MAX_STATUS_REVISION + 1, True, 1.0, "1", None):
             with self.subTest(revision=revision), self.assertRaises(ValueError):
                 self.observe("ringing", revision)
         for status in (None, "private-invalid-status", [], True):
