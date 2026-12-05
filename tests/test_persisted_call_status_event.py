@@ -20,6 +20,7 @@ from zentomic.call_status_event import (
 from zentomic.call_status_store import (
     CallStatusSnapshot,
     InMemoryCallStatusStore,
+    MAX_STATUS_REVISION,
     StatusConflictError,
 )
 
@@ -516,6 +517,7 @@ class PersistedCallStatusEventTests(unittest.TestCase):
             CallStatusSnapshot(None, 1),
             CallStatusSnapshot("ringing", True),
             CallStatusSnapshot("ringing", -1),
+            CallStatusSnapshot("ringing", MAX_STATUS_REVISION + 1),
         ):
             store = Mock()
             store.load.return_value = snapshot
@@ -524,6 +526,23 @@ class PersistedCallStatusEventTests(unittest.TestCase):
             ):
                 self.save(callback({"CallStatus": "completed"}, "2.0", False), store=store)
             store.observe.assert_not_called()
+
+    def test_maximum_store_revision_is_accepted_for_a_terminal_noop(self):
+        snapshot = CallStatusSnapshot("completed", MAX_STATUS_REVISION)
+        store = Mock()
+        store.load.return_value = snapshot
+        store.observe.return_value = snapshot
+
+        self.assertEqual(
+            self.save(
+                callback({"CallStatus": "ringing"}, "2.0", False),
+                store=store,
+            ),
+            snapshot,
+        )
+        store.observe.assert_called_once_with(
+            WORKSPACE, CALL, "ringing", expected_revision=MAX_STATUS_REVISION,
+        )
 
     def test_store_result_must_match_the_requested_transition(self):
         cases = (

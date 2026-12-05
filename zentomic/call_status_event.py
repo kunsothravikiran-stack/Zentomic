@@ -8,6 +8,7 @@ from zentomic.call_status import advance_call_status, is_terminal_call_status
 from zentomic.call_status_store import (
     CallStatusSnapshot,
     CallStatusStore,
+    MAX_STATUS_REVISION,
     StatusConflictError,
     _key as _status_key,
 )
@@ -194,7 +195,8 @@ def _validate_status_snapshot(value: Any) -> CallStatusSnapshot:
     """Keep malformed adapter results from crossing the orchestration boundary."""
     if type(value) is not CallStatusSnapshot:
         raise ValueError("store must return an exact CallStatusSnapshot")
-    if type(value.revision) is not int or value.revision < 0:
+    if (type(value.revision) is not int
+            or not 0 <= value.revision <= MAX_STATUS_REVISION):
         raise ValueError("store returned an invalid CallStatusSnapshot")
     if (value.status is None) != (value.revision == 0):
         raise ValueError("store returned an invalid CallStatusSnapshot")
