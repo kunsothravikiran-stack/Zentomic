@@ -42,17 +42,24 @@ class VoicemailRecordingStatusPolicyTests(unittest.TestCase):
             VoicemailRecordingStatus("available", RECORDING_SID, 12),
         )
 
-    def test_failed_recording_is_unavailable_without_usable_duration(self):
-        self.assertEqual(
-            self.resolve(recording_status="failed", recording_duration="0"),
-            VoicemailRecordingStatus("unavailable", RECORDING_SID, None),
-        )
+    def test_unavailable_recording_statuses_do_not_require_a_duration(self):
+        for status in ("absent", "failed"):
+            for duration in (None, "0"):
+                with self.subTest(status=status, duration=duration):
+                    self.assertEqual(
+                        self.resolve(
+                            recording_status=status,
+                            recording_duration=duration,
+                        ),
+                        VoicemailRecordingStatus(
+                            "unavailable", RECORDING_SID, None,
+                        ),
+                    )
 
     def test_only_documented_bounded_record_fields_are_admitted(self):
         cases = (
             {"recording_sid": "CA" + "1" * 32},
             {"recording_sid": "RE" + "g" * 32},
-            {"recording_status": "absent"},
             {"recording_status": "in-progress"},
             {"recording_duration": None},
             {"recording_duration": "01"},
@@ -145,6 +152,17 @@ class VoicemailRecordingStatusEventTests(unittest.TestCase):
                     self.assertEqual(result.duration_seconds, 12)
                     self.assertEqual(event, original)
                     self.assertNotIn("private-recording", repr(result))
+
+    def test_absent_recording_without_duration_is_unavailable(self):
+        result = self.resolve(self.event(
+            RecordingStatus="absent",
+            RecordingDuration=None,
+            RecordingUrl=None,
+        ))
+        self.assertEqual(
+            result,
+            VoicemailRecordingStatus("unavailable", RECORDING_SID, None),
+        )
 
     def test_rejected_callback_never_reaches_recording_policy(self):
         cases = (

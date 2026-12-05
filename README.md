@@ -1168,12 +1168,13 @@ and an independent deduplication lifecycle for the status callback. Neither
 helper fetches recordings, persists data, renders TwiML, or performs I/O.
 
 `resolve_voicemail_recording_status_event` provides that separate authenticated
-status boundary. It accepts only a `RecordVerb` source, one channel, a canonical
-duration within the trusted `max_length`, a Twilio `RE` recording identifier,
-and documented `completed` or `failed` status. The returned value exposes only
-availability, the recording identifier, and the final duration for available
-media. It never returns `RecordingUrl` or caller audio. A failed recording is
-unavailable even if the callback includes a duration.
+status boundary. It accepts only a `RecordVerb` source, one channel, a Twilio
+`RE` recording identifier, and documented `completed`, `absent`, or `failed`
+status. Completed callbacks require a canonical duration within the trusted
+`max_length`; unavailable callbacks may omit it. The returned value exposes
+only availability, the recording identifier, and the final duration for
+available media. It never returns `RecordingUrl` or caller audio. An absent or
+failed recording is unavailable even if the callback includes a duration.
 
 ```python
 # example: compile-only
